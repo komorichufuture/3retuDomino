@@ -42,7 +42,11 @@
             background: linear-gradient(to bottom, #e3f2fd 0%, #fff9c4 100%);
         }
         
-        #controls {
+            max-width: 100%;
+            width: 100%;
+            height: auto;
+        }
+#controls {
             margin-top: 20px;
             display: flex;
             gap: 10px;
@@ -147,13 +151,21 @@
         #instructions li {
             margin: 5px 0;
         }
+    
+        @media (max-width: 600px) {
+            body { padding: 10px; }
+            #container { padding: 12px; border-radius: 12px; }
+            h1 { font-size: 22px; margin-bottom: 12px; }
+            button { padding: 10px 16px; font-size: 14px; }
+            #info { font-size: 16px; }
+        }
     </style>
 </head>
 <body>
     <div id="container">
         <h1>🎲 ドミノ倒しゲーム</h1>
         
-        <canvas id="gameCanvas" width="850" height="500"></canvas>
+        <canvas id="gameCanvas"></canvas></canvas>
         
         <div id="info">モード: ドミノ配置</div>
         
@@ -207,42 +219,97 @@
         world.gravity.y = 1;
 
         const canvas = document.getElementById('gameCanvas');
-        const render = Render.create({
-            canvas: canvas,
-            engine: engine,
-            options: {
-                width: 850,
-                height: 500,
-                wireframes: false,
-                background: 'transparent'
-            }
-        });
 
-        // 地面を作成
-        const ground = Bodies.rectangle(425, 490, 850, 20, { 
-            isStatic: true,
-            render: {
-                fillStyle: '#8B4513'
-            }
-        });
-        World.add(world, ground);
+// 画面サイズに合わせてキャンバスを自動調整（スマホは枠を縮める）
+const MOBILE_QUERY = window.matchMedia('(max-width: 600px)');
+let CANVAS_WIDTH = 850;
+let CANVAS_HEIGHT = 500;
+let IS_MOBILE = false;
 
-        // 左右の壁
-        const leftWall = Bodies.rectangle(10, 250, 20, 500, { 
-            isStatic: true,
-            render: {
-                fillStyle: '#8B4513'
-            }
-        });
-        const rightWall = Bodies.rectangle(840, 250, 20, 500, { 
-            isStatic: true,
-            render: {
-                fillStyle: '#8B4513'
-            }
-        });
-        World.add(world, [leftWall, rightWall]);
+function computeCanvasSize() {
+    // #container の内側幅に合わせる（padding分を少し差し引く）
+    const container = document.getElementById('container');
+    const rect = container.getBoundingClientRect();
+    const available = Math.floor(rect.width - 40); // container paddingの目安
+    IS_MOBILE = MOBILE_QUERY.matches;
 
-        // ドミノとボールの配列
+    CANVAS_WIDTH = Math.max(320, Math.min(850, available));
+    CANVAS_HEIGHT = IS_MOBILE ? 520 : 500;
+
+    // 実ピクセルに合わせる（高DPIでもボケにくく、ただし上限2で軽量化）
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.floor(CANVAS_WIDTH * dpr);
+    canvas.height = Math.floor(CANVAS_HEIGHT * dpr);
+    canvas.style.width = CANVAS_WIDTH + 'px';
+    canvas.style.height = CANVAS_HEIGHT + 'px';
+
+    return dpr;
+}
+
+const render = Render.create({
+    canvas: canvas,
+    engine: engine,
+    options: {
+        width: CANVAS_WIDTH,
+        height: CANVAS_HEIGHT,
+        wireframes: false,
+        background: 'transparent'
+    }
+});
+
+
+// 初期サイズ確定＆レンダー設定
+let DPR = computeCanvasSize();
+render.options.width = CANVAS_WIDTH;
+render.options.height = CANVAS_HEIGHT;
+Render.setPixelRatio(render, DPR);
+
+// スマホ向け：安定寄りの物理（倒れにくく、暴れにくい）
+function getPhysicsTuning() {
+    if (IS_MOBILE) {
+        return {
+            domino: { density: 0.006, friction: 0.95, restitution: 0.05 },
+            ball:   { density: 0.02, friction: 0.6, restitution: 0.6, radius: 18 }
+        };
+    }
+    return {
+        domino: { density: 0.005, friction: 0.8, restitution: 0.1 },
+        ball:   { density: 0.02, friction: 0.5, restitution: 0.8, radius: 20 }
+    };
+}
+
+let TUNING = getPhysicsTuning();
+
+// 枠（床と壁）をキャンバスサイズ連動で作り直す
+let ground, leftWall, rightWall;
+
+function buildBorders() {
+    // 既存があれば削除
+    if (ground) World.remove(world, ground);
+    if (leftWall) World.remove(world, leftWall);
+    if (rightWall) World.remove(world, rightWall);
+
+    ground = Bodies.rectangle(CANVAS_WIDTH / 2, CANVAS_HEIGHT - 10, CANVAS_WIDTH, 20, {
+        isStatic: true,
+        render: { fillStyle: '#8B4513' }
+    });
+
+    leftWall = Bodies.rectangle(5, CANVAS_HEIGHT / 2, 10, CANVAS_HEIGHT, {
+        isStatic: true,
+        render: { fillStyle: '#8B4513' }
+    });
+
+    rightWall = Bodies.rectangle(CANVAS_WIDTH - 5, CANVAS_HEIGHT / 2, 10, CANVAS_HEIGHT, {
+        isStatic: true,
+        render: { fillStyle: '#8B4513' }
+    });
+
+    World.add(world, [ground, leftWall, rightWall]);
+}
+
+buildBorders();
+
+// ドミノとボールの配列
         let dominoes = [];
         let balls = [];
         let mode = 'place'; // 'place' or 'ball'
@@ -261,13 +328,17 @@
         // 初期配置：縦6個×横3列のドミノを作成
         function createInitialDominoes() {
             const rows = 6; // 縦に積む数
-            const cols = 3; // 横の列数
+            const cols = 3; // 横の列数（3列固定）
             const dominoWidth = 15;
             const dominoHeight = 80;
-            const startX = 355; // 開始位置X（3列を中央寄せ）
-            const startY = 400; // 開始位置Y（地面から少し上）
-            const spacingX = 70; // 列間の間隔
+
+            // スマホは少し詰めて収める
+            const spacingX = IS_MOBILE ? 52 : 70; // 列間の間隔
             const spacingY = dominoHeight + 2; // 縦の間隔（少し重ねる）
+
+            // 3列が必ずキャンバス中央に来るように計算
+            const startX = (CANVAS_WIDTH / 2) - ((cols - 1) * spacingX) / 2;
+            const startY = CANVAS_HEIGHT - 100; // 地面から少し上
 
             const colors = ['#FF6B6B', '#4ECDC4', '#45B7D1', '#FFA07A', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E2', '#F8B739', '#52B788'];
 
@@ -276,12 +347,19 @@
                     const x = startX + col * spacingX;
                     const y = startY - row * spacingY;
                     const domino = Bodies.rectangle(x, y, dominoWidth, dominoHeight, {
-                        density: 0.005,
-                        friction: 0.8,
-                        restitution: 0.1,
+                        density: TUNING.domino.density,
+                        friction: TUNING.domino.friction,
+                        restitution: TUNING.domino.restitution,
                         render: {
                             fillStyle: colors[col % colors.length]
                         }
+                    });
+                    domino.isInitial = true; // 初期配置フラグ
+                    dominoes.push(domino);
+                    World.add(world, domino);
+                }
+            }
+        }
                     });
                     domino.isInitial = true; // 初期配置フラグ
                     dominoes.push(domino);
@@ -327,9 +405,9 @@
             }
 
             const domino = Bodies.rectangle(x, y, 15, 80, {
-                density: 0.005,
-                friction: 0.8,
-                restitution: 0.1,
+                density: TUNING.domino.density,
+                friction: TUNING.domino.friction,
+                restitution: TUNING.domino.restitution,
                 render: {
                     fillStyle: '#4CAF50' // 追加したドミノは緑色
                 }
@@ -346,10 +424,10 @@
 
         // ボールを作成する関数
         function createBall(x, y) {
-            const ball = Bodies.circle(x, y, 20, {
-                density: 0.02,
-                friction: 0.5,
-                restitution: 0.8,
+            const ball = Bodies.circle(x, y, TUNING.ball.radius, {
+                density: TUNING.ball.density,
+                friction: TUNING.ball.friction,
+                restitution: TUNING.ball.restitution,
                 render: {
                     fillStyle: '#FF5722'
                 }
@@ -365,17 +443,21 @@
         // キャンバスクリック時の処理
         canvas.addEventListener('click', (event) => {
             const rect = canvas.getBoundingClientRect();
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const x = (event.clientX - rect.left) * scaleX;
+            const y = (event.clientY - rect.top) * scaleY;
+            const lx = x / DPR;
+            const ly = y / DPR;
+
             if (mode === 'place') {
                 // ドミノを配置（地面より上にのみ）
-                if (y < 450) {
-                    createDomino(x, y);
+                if (ly < CANVAS_HEIGHT - 50) * (canvas.height / (CANVAS_HEIGHT))) {
+                    createDomino(lx, ly);
                 }
             } else if (mode === 'ball') {
                 // ボールを投下
-                createBall(x, y);
+                createBall(lx, ly);
             }
         });
 
@@ -434,11 +516,17 @@
             
             // エンジンをクリア
             Engine.clear(engine);
-            
-            // 地面と壁を再追加
-            World.add(world, [ground, leftWall, rightWall]);
-            
-            // 配列とスコアをクリア
+
+            // サイズ再計算（回転やアドレスバー縮み等に追従）
+            DPR = computeCanvasSize();
+            render.options.width = CANVAS_WIDTH;
+            render.options.height = CANVAS_HEIGHT;
+            Render.setPixelRatio(render, DPR);
+
+            // チューニング更新＆枠を作り直し
+            TUNING = getPhysicsTuning();
+            buildBorders();
+// 配列とスコアをクリア
             dominoes = [];
             balls = [];
             addedDominoes = [];
@@ -461,6 +549,22 @@
         Render.run(render);
         const runner = Runner.create();
         Runner.run(runner, engine);
-    </script>
+
+        // 画面回転などで幅が変わったら、枠と初期配置を作り直す（ズレ事故防止のため自動リセット）
+        let resizeTimer = null;
+        window.addEventListener('resize', () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(() => {
+                const prevMobile = IS_MOBILE;
+                const prevW = CANVAS_WIDTH;
+
+                computeCanvasSize();
+                const sizeChanged = (Math.abs(prevW - CANVAS_WIDTH) >= 20) || (prevMobile !== IS_MOBILE);
+                if (sizeChanged) {
+                    document.getElementById('resetBtn').click();
+                }
+            }, 200);
+        });
+</script>
 </body>
 </html>
